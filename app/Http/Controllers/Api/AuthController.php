@@ -537,9 +537,7 @@ class AuthController extends Controller
                 'notifications_comments' => $settings->notifications_comments,
                 'notifications_votes' => $settings->notifications_votes,
                 'locale' => $settings->locale,
-                'pro_status' => $settings->pro_status,
-                'pro_started_at' => $settings->pro_started_at,
-                'pro_ends_at' => $settings->pro_ends_at,
+                ...$settings->effectiveProSettings(),
             ],
         ];
     }

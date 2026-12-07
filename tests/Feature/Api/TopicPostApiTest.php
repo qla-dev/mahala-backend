@@ -433,8 +433,8 @@ class TopicPostApiTest extends TestCase
             'notifications_startup_mahalas' => false,
             'locale' => 'bs',
             'pro_status' => 1,
-            'pro_started_at' => '2026-06-02 10:00:00',
-            'pro_ends_at' => '2026-07-02 10:00:00',
+            'pro_started_at' => now()->subDay()->toDateTimeString(),
+            'pro_ends_at' => now()->addMonth()->toDateTimeString(),
         ])
             ->assertOk()
             ->assertJsonPath('data.notifications_app', true)
@@ -505,7 +505,7 @@ class TopicPostApiTest extends TestCase
                     'entitlements' => [
                         'pro' => [
                             'product_identifier' => 'mahala_pro_yearly',
-                            'purchase_date' => '2026-06-05T10:00:00Z',
+                            'purchase_date' => now()->subDay()->toIso8601String(),
                             'expires_date' => now()->addYear()->toIso8601String(),
                         ],
                     ],
@@ -523,8 +523,11 @@ class TopicPostApiTest extends TestCase
 
         $this->assertDatabaseHas('user_settings', [
             'user_id' => $user->id,
-            'pro_status' => 2,
+            'pro_status' => 0,
+            'revenuecat_pro_status' => 2,
         ]);
+
+        $this->getJson('/api/user-settings')->assertJsonPath('data.pro_status', 2);
     }
 
     public function test_revenuecat_sync_uses_first_active_entitlement_as_pro_fallback(): void
@@ -542,7 +545,7 @@ class TopicPostApiTest extends TestCase
                     'entitlements' => [
                         'mahala_pro' => [
                             'product_identifier' => 'monthly',
-                            'purchase_date' => '2026-06-05T10:00:00Z',
+                            'purchase_date' => now()->subDay()->toIso8601String(),
                             'expires_date' => now()->addMinutes(5)->toIso8601String(),
                         ],
                     ],
@@ -557,6 +560,55 @@ class TopicPostApiTest extends TestCase
             ->assertJsonPath('data.entitlement_id', 'mahala_pro')
             ->assertJsonPath('data.active', true)
             ->assertJsonPath('data.settings.pro_status', 1);
+    }
+
+    public function test_revenuecat_sync_preserves_backend_pro_and_either_active_period_grants_access(): void
+    {
+        $this->freezeTime();
+        config(['services.revenuecat.secret_api_key' => 'rc_secret_test']);
+        $user = User::factory()->create();
+        $settings = $user->settings()->create(['pro_status' => 1]);
+        Sanctum::actingAs($user);
+
+        Http::fake([
+            "https://api.revenuecat.com/v1/subscribers/mahala-user-{$user->id}" => Http::sequence()
+                ->push(['subscriber' => ['entitlements' => []]])
+                ->push(['subscriber' => ['entitlements' => ['pro' => [
+                    'product_identifier' => 'mahala_pro_yearly',
+                    'purchase_date' => now()->subDay()->toIso8601String(),
+                    'expires_date' => now()->addDays(3)->toIso8601String(),
+                ]]]])
+                ->push(['subscriber' => ['entitlements' => []]]),
+        ]);
+
+        $this->postJson('/api/revenuecat/sync-pro')->assertOk()
+            ->assertJsonPath('data.active', true)
+            ->assertJsonPath('data.settings.pro_status', 1)
+            ->assertJsonPath('data.settings.pro_ends_at', null);
+
+        $settings->update(['pro_ends_at' => now()->addDay()]);
+        $this->postJson('/api/revenuecat/sync-pro')->assertOk()
+            ->assertJsonPath('data.active', true)
+            ->assertJsonPath('data.settings.pro_status', 2);
+        $this->assertDatabaseHas('user_settings', [
+            'user_id' => $user->id,
+            'pro_status' => 1,
+            'pro_ends_at' => now()->addDay()->toDateTimeString(),
+            'revenuecat_pro_status' => 2,
+        ]);
+
+        $this->travel(2)->days();
+        $this->getJson('/api/user-settings')->assertJsonPath('data.pro_status', 2);
+
+        $this->travel(1)->days();
+        $this->getJson('/api/user-settings')->assertJsonPath('data.pro_status', 0);
+
+        $settings->update(['pro_started_at' => now()->addDay(), 'pro_ends_at' => now()->addDays(2)]);
+        $this->postJson('/api/revenuecat/sync-pro')->assertOk()
+            ->assertJsonPath('data.active', false)
+            ->assertJsonPath('data.settings.pro_status', 0);
+        $this->travel(1)->days();
+        $this->getJson('/api/user-settings')->assertJsonPath('data.pro_status', 1);
     }
 
     public function test_authenticated_user_can_change_password(): void

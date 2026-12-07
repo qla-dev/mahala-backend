@@ -37,7 +37,42 @@ class UserSetting extends Model
             'pro_status' => 'integer',
             'pro_started_at' => 'datetime',
             'pro_ends_at' => 'datetime',
+            'revenuecat_pro_status' => 'integer',
+            'revenuecat_pro_started_at' => 'datetime',
+            'revenuecat_pro_ends_at' => 'datetime',
         ];
+    }
+
+    public function effectiveProSettings(): array
+    {
+        $now = now();
+        $effective = [
+            'pro_status' => self::PRO_INACTIVE,
+            'pro_started_at' => null,
+            'pro_ends_at' => null,
+        ];
+
+        foreach (['', 'revenuecat_'] as $prefix) {
+            $status = $this->getAttribute($prefix.'pro_status');
+            $startsAt = $this->getAttribute($prefix.'pro_started_at');
+            $endsAt = $this->getAttribute($prefix.'pro_ends_at');
+
+            if (!in_array($status, [self::PRO_MONTHLY, self::PRO_YEARLY], true)
+                || ($startsAt && $startsAt->gt($now)) || ($endsAt && $endsAt->lte($now))) {
+                continue;
+            }
+
+            $currentEnd = $effective['pro_ends_at'];
+            if ($effective['pro_status'] === self::PRO_INACTIVE || ($currentEnd && (!$endsAt || $endsAt->gt($currentEnd)))) {
+                $effective = [
+                    'pro_status' => $status,
+                    'pro_started_at' => $startsAt,
+                    'pro_ends_at' => $endsAt,
+                ];
+            }
+        }
+
+        return $effective;
     }
 
     public function user(): BelongsTo

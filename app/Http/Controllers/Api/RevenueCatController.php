@@ -43,7 +43,6 @@ class RevenueCatController extends Controller
                 ? $matchedEntitlementId
                 : $entitlementId;
         }
-        $isActive = $this->entitlementIsActive($entitlement);
         $settings = $user->settings()->firstOrCreate([], [
             'notifications_comments' => true,
             'notifications_votes' => true,
@@ -53,26 +52,22 @@ class RevenueCatController extends Controller
             'pro_status' => UserSetting::PRO_INACTIVE,
         ]);
 
-        if (!$isActive) {
-            $settings->forceFill([
-                'pro_status' => UserSetting::PRO_INACTIVE,
-                'pro_started_at' => null,
-                'pro_ends_at' => null,
-            ])->save();
-        } else {
-            $plan = $this->planForEntitlement($entitlement);
-            $settings->forceFill([
-                'pro_status' => $plan === 'yearly' ? UserSetting::PRO_YEARLY : UserSetting::PRO_MONTHLY,
-                'pro_started_at' => $entitlement['purchase_date'] ?? null,
-                'pro_ends_at' => $entitlement['expires_date'] ?? null,
-            ])->save();
-        }
+        $revenueCatStatus = !$entitlement
+            ? UserSetting::PRO_INACTIVE
+            : ($this->planForEntitlement($entitlement) === 'yearly' ? UserSetting::PRO_YEARLY : UserSetting::PRO_MONTHLY);
+        $settings->forceFill([
+            'revenuecat_pro_status' => $revenueCatStatus,
+            'revenuecat_pro_started_at' => $entitlement['purchase_date'] ?? null,
+            'revenuecat_pro_ends_at' => $entitlement['expires_date'] ?? null,
+        ])->save();
+        $settings->refresh();
+        $pro = $settings->effectiveProSettings();
 
         return response()->json([
             'data' => [
                 'app_user_id' => $appUserId,
                 'entitlement_id' => $resolvedEntitlementId ?: $entitlementId,
-                'active' => $isActive,
+                'active' => $pro['pro_status'] !== UserSetting::PRO_INACTIVE,
                 'settings' => [
                     'id' => $settings->id,
                     'user_id' => $settings->user_id,
@@ -86,9 +81,7 @@ class RevenueCatController extends Controller
                     'notifications_comments' => $settings->notifications_comments,
                     'notifications_votes' => $settings->notifications_votes,
                     'locale' => $settings->locale,
-                    'pro_status' => $settings->pro_status,
-                    'pro_started_at' => $settings->pro_started_at,
-                    'pro_ends_at' => $settings->pro_ends_at,
+                    ...$pro,
                     'created_at' => $settings->created_at,
                     'updated_at' => $settings->updated_at,
                 ],
