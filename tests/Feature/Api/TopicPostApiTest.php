@@ -923,8 +923,57 @@ class TopicPostApiTest extends TestCase
         $this->getJson('/api/notifications')
             ->assertOk()
             ->assertJsonPath('data.0.type', 2)
+            ->assertJsonPath('data.0.from_username', $voter->username)
             ->assertJsonPath('data.0.vote_value', -1)
             ->assertJsonPath('data.0.related_post_id', $post->id);
+    }
+
+    public function test_post_and_comment_vote_push_notifications_name_the_voter_in_both_directions(): void
+    {
+        Http::fake([
+            'https://exp.host/--/api/v2/push/send' => Http::response([
+                'data' => [['status' => 'ok', 'id' => 'expo-ticket-id']],
+            ]),
+        ]);
+
+        $owner = User::factory()->create();
+        $voter = User::factory()->create(['username' => 'glasac']);
+        PushToken::query()->create([
+            'user_id' => $owner->id,
+            'token' => 'ExponentPushToken[owner-token]',
+            'provider' => 'expo',
+            'platform' => 'android',
+        ]);
+        $post = \App\Models\Post::query()->create([
+            'topic_id' => 'glavna',
+            'author_user_id' => $owner->id,
+            'content' => 'Objava za glas',
+            'status' => 1,
+        ]);
+        $comment = \App\Models\Comment::query()->create([
+            'post_id' => $post->id,
+            'author' => $owner->id,
+            'content' => 'Komentar za glas',
+            'is_anonymous' => true,
+            'status' => 1,
+        ]);
+
+        Sanctum::actingAs($voter);
+        foreach ([1, -1] as $value) {
+            $this->postJson("/api/posts/{$post->id}/vote", ['value' => $value])->assertOk();
+            $this->postJson("/api/comments/{$comment->id}/vote", ['value' => $value])->assertOk();
+        }
+
+        $this->assertSame([
+            '@glasac je upvoteao/la tvoju objavu.',
+            '@glasac je upvoteao/la tvoj komentar.',
+            '@glasac je downvoteao/la tvoju objavu.',
+            '@glasac je downvoteao/la tvoj komentar.',
+        ], Http::recorded()->map(fn ($exchange) => $exchange[0]->data()[0]['body'])->all());
+
+        Sanctum::actingAs($owner);
+        $notifications = $this->getJson('/api/notifications')->assertOk()->collect('data');
+        $this->assertSame(array_fill(0, 4, 'glasac'), $notifications->pluck('from_username')->all());
     }
 
     public function test_vote_notifications_can_be_disabled_by_type(): void

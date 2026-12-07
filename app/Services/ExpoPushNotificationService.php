@@ -130,9 +130,8 @@ class ExpoPushNotificationService
 
     private function bodyFor(Notification $notification): string
     {
-        $actor = $notification->fromUser?->username
-            ? '@'.$notification->fromUser->username
-            : '@komsija';
+        $username = trim((string) $notification->fromUser?->username);
+        $actor = $username === '' ? '@komsija' : '@'.ltrim($username, '@');
 
         if ($notification->type === Notification::TYPE_COMMENT) {
             return "{$actor} je komentarisao/la tvoju objavu.";
@@ -142,10 +141,18 @@ class ExpoPushNotificationService
             return "{$actor} je odgovorio/la na tvoj komentar.";
         }
 
-        $target = $notification->related_comment_id ? 'komentar' : 'objavu';
-        $action = ((int) $notification->vote_value) < 0 ? 'downvoteao/la' : 'upvoteao/la';
+        $isDownvote = $notification->vote_value < 0;
+        if ($username === '') {
+            $target = $notification->related_comment_id ? 'Tvoj komentar je dobio' : 'Tvoja objava je dobila';
+            $vote = $isDownvote ? 'negativan glas' : 'pozitivan glas';
 
-        return "{$actor} je {$action} tvoj {$target}.";
+            return "{$target} {$vote}.";
+        }
+
+        $target = $notification->related_comment_id ? 'tvoj komentar' : 'tvoju objavu';
+        $action = $isDownvote ? 'downvoteao/la' : 'upvoteao/la';
+
+        return "{$actor} je {$action} {$target}.";
     }
 
     private function applyExpoResult($tokens, array $results): void
